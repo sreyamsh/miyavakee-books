@@ -18,7 +18,14 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch this repository: it uses the SHA-256 object format,
+      # and the action starts a SHA-1 repo ("couldn't find remote ref <64-hex commit>").
+      - name: Check out (SHA-256 repository)
+        run: |
+          git init --object-format=sha256 -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 -q origin "$GITHUB_SHA" || git fetch --depth=1 -q origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: 22
