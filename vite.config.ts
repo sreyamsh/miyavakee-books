@@ -14,5 +14,9 @@ export default defineConfig({
     globals: true,
     setupFiles: ['tests/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
+    // The catalog sweeps run thousands of searches; shared 2-core CI runners are several times slower
+    // than a laptop and tripped the 5 s default.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
   },
 });
