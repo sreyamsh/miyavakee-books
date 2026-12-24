@@ -11,6 +11,7 @@ import { ExportSection } from './backup/ExportSection';
 import { ImportSection } from './backup/ImportSection';
 import { KeepAwakeRow } from './backup/KeepAwakeRow';
 import { Section } from './backup/Section';
+import { SheetTestSection } from './backup/SheetTestSection';
 import { StorageStatus } from './backup/StorageStatus';
 
 export default function BackupView() {
@@ -26,6 +27,8 @@ export default function BackupView() {
           ]}
         />
       </Section>
+      {/* temporary: proof step for Google Sheet sync, near the top so it is easy to find */}
+      <SheetTestSection className="md:col-span-2" />
       <KeepAwakeRow />
       <InstallPrompt />
       <ExportSection />
