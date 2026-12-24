@@ -15,7 +15,6 @@ import { LibraryFilterPanel } from '../components/LibraryFilterPanel';
 import {
   activeLibraryFilters,
   buildLibraryModel,
-  draftOf,
   FACET,
   libraryFacets,
   libraryPatch,
@@ -41,7 +40,7 @@ function messageOf(e: unknown): string {
 }
 
 export default function LibraryView() {
-  const { index, records, byId, fair, addLibraryBook, updateLibraryBook, removeLibraryBook } = useCatalog();
+  const { index, records, byId, fair, addLibraryBook, updateLibraryBook, removeLibraryBook, restoreLibraryBook } = useCatalog();
   const toast = useToast();
   const wide = useIsWide();
   const [query, setQuery] = useState('');
@@ -89,7 +88,8 @@ export default function LibraryView() {
     async (draft: LibraryDraft) => {
       if (form?.mode === 'edit') {
         const patch = libraryPatch(form.book, draft);
-        if (Object.keys(patch).length > 0) await updateLibraryBook(form.book.id, patch);
+        // the book as this sheet opened with it goes along, so a sync since then is not overwritten
+        if (Object.keys(patch).length > 0) await updateLibraryBook(form.book.id, patch, form.book);
         setForm(null);
         toast.show({ message: `Saved: ${truncate(draft.title.trim() || form.book.title)}` });
         return;
@@ -113,19 +113,19 @@ export default function LibraryView() {
   const restore = useCallback(
     async (book: CatalogRecord) => {
       try {
-        const back = await addLibraryBook(draftOf(book));
+        const back = await restoreLibraryBook(book);
         toast.show({ message: `Back in your library: ${truncate(back.title)}` });
       } catch (e) {
         toast.show({ message: messageOf(e), tone: 'error' });
       }
     },
-    [addLibraryBook, toast],
+    [restoreLibraryBook, toast],
   );
 
   const confirmRemove = useCallback(async () => {
     if (!removing) return;
     const book = removing;
-    await removeLibraryBook(book.id);
+    await removeLibraryBook(book.id, book);
     setRemoving(null);
     toast.show({
       message: `Removed: ${truncate(book.title)}`,

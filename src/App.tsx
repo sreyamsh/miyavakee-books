@@ -13,6 +13,7 @@ import { LoadingState } from './components/LoadingState';
 import { HeaderSlotContext, TabActiveContext } from './components/StickyToolbar';
 import { ToastProvider } from './components/Toast';
 import { useVisualViewportSync } from './components/viewport';
+import { PASSING_FAILURES } from './lib/sync/transport';
 import { useCatalog } from './state';
 import CheckView from './views/CheckView';
 
@@ -33,7 +34,7 @@ const UpdateToast = plugins['./components/UpdateToast.tsx'];
 
 function Shell() {
   useVisualViewportSync();
-  const { status, error, persistent, writeError, dismissWriteError, stats } = useCatalog();
+  const { status, error, persistent, writeError, dismissWriteError, stats, sheet } = useCatalog();
   const [tab, setTab] = useState<TabId>('check');
   const [opened, setOpened] = useState<ReadonlySet<TabId>>(() => new Set<TabId>(['check']));
   const [query, setQuery] = useState('');
@@ -59,6 +60,12 @@ function Shell() {
   }, [tab]);
 
   const ready = status === 'ready';
+  const sheetNeedsYou =
+    sheet.mode === 'connected' &&
+    (sheet.held.length > 0 ||
+      sheet.removed.length > 0 ||
+      sheet.notices.length > 0 ||
+      (sheet.error !== null && !PASSING_FAILURES.includes(sheet.error.reason)));
 
   return (
     <HeaderSlotContext.Provider value={slot}>
@@ -88,6 +95,19 @@ function Shell() {
                 className="press min-h-11 shrink-0 rounded-lg px-3 font-bold underline underline-offset-4 active:bg-crimson/10"
               >
                 Dismiss
+              </button>
+            </div>
+          ) : null}
+          {sheetNeedsYou ? (
+            <div role="status" className="mt-3 flex items-center gap-2 rounded-lg bg-crimson-tint py-1 pl-3 pr-1 text-sm font-semibold leading-snug text-crimson">
+              <TriangleAlert aria-hidden="true" size={18} className="shrink-0" />
+              <span className="min-w-0 flex-1">Google Sheet sync needs attention.</span>
+              <button
+                type="button"
+                onClick={() => go('backup')}
+                className="press min-h-11 shrink-0 rounded-lg px-3 font-bold underline underline-offset-4 active:bg-crimson/10"
+              >
+                View
               </button>
             </div>
           ) : null}

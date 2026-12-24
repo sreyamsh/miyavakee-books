@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { openMemoryStore, openStore as openDefaultStore, type OpenedStore } from '../lib/db';
 import { buildIndex } from '../lib/search';
+import { sameBooks } from '../lib/sync/books';
+import { viewBooks } from '../lib/sync/engine';
+import type { SheetBook, SyncDoc } from '../lib/sync/types';
 import type { CatalogSeed } from '../types';
 import { CatalogContext, type CatalogApi } from './catalogContext';
 import { CatalogController } from './controller';
@@ -10,9 +13,11 @@ import {
   effectiveRecords,
   EMPTY_RECORDS,
   emptyState,
+  foldOwned,
   stateFromSnapshot,
   type PersistedState,
 } from './overlay';
+import { useSheetSync } from './useSheetSync';
 
 /** Code-split: the ~1 MB seed is only fetched when the provider mounts. */
 async function defaultLoadSeed(): Promise<CatalogSeed> {
@@ -39,6 +44,16 @@ const LOADING: Boot = { status: 'loading' };
 
 function messageOf(e: unknown): string {
   return e instanceof Error && e.message ? e.message : String(e);
+}
+
+/** The synced owned library, or null. The same array while its content is, so no index rebuild. */
+function useSyncedBooks(sync: SyncDoc | null): SheetBook[] | null {
+  const last = useRef<SheetBook[] | null>(null);
+  return useMemo(() => {
+    const next = sync ? viewBooks(sync) : null;
+    if (!next || !last.current || !sameBooks(last.current, next)) last.current = next;
+    return last.current;
+  }, [sync]);
 }
 
 export function CatalogProvider({ children, loadSeed, openStore, now, newId }: CatalogProviderProps) {
@@ -90,14 +105,16 @@ export function CatalogProvider({ children, loadSeed, openStore, now, newId }: C
   const dismissWriteError = useCallback(() => setWriteError(null), []);
 
   const seed = boot.status === 'ready' ? boot.seed : null;
+  const owned = useSyncedBooks(state.sync);
   const records = useMemo(
-    () => (seed ? effectiveRecords(seed, state.overlay, state.additions) : EMPTY_RECORDS),
+    () => (seed ? effectiveRecords(seed, owned ? foldOwned(state.overlay, owned) : state.overlay, state.additions) : EMPTY_RECORDS),
     // `fair` is deliberately absent: marking a book bought must not rebuild the catalog or its index.
-    [seed, state.overlay, state.additions],
+    [seed, owned, state.overlay, state.additions],
   );
   const index = useMemo(() => buildIndex(records), [records]);
   const boughtIds = useMemo(() => boughtIdSet(state.fair), [state.fair]);
   const stats = useMemo(() => computeStats(records, state.fair, boughtIds), [records, state.fair, boughtIds]);
+  const sheet = useSheetSync(controller, state.sync, state.config, boot.status === 'ready');
 
   const api = useMemo<CatalogApi>(
     () => ({
@@ -119,13 +136,15 @@ export function CatalogProvider({ children, loadSeed, openStore, now, newId }: C
       addLibraryBook: controller.addLibraryBook,
       updateLibraryBook: controller.updateLibraryBook,
       removeLibraryBook: controller.removeLibraryBook,
+      restoreLibraryBook: controller.restoreLibraryBook,
       applyImport: controller.applyImport,
       clearFair: controller.clearFair,
       exportBackupJson: controller.exportBackupJson,
       restoreBackupJson: controller.restoreBackupJson,
       resetToSeed: controller.resetToSeed,
+      sheet,
     }),
-    [boot, persistent, writeError, dismissWriteError, records, index, state.fair, boughtIds, stats, controller],
+    [boot, persistent, writeError, dismissWriteError, records, index, state.fair, boughtIds, stats, sheet, controller],
   );
 
   return <CatalogContext.Provider value={api}>{children}</CatalogContext.Provider>;

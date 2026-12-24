@@ -24,10 +24,11 @@ interface Pending {
   listChanges: number;
 }
 
-type Outcome = { kind: 'ok'; summary: ImportSummary } | { kind: 'error'; message: string };
+/** `addedBack` is the number of library books a restore brought back while synced, else null. */
+type Outcome = { kind: 'ok'; summary: ImportSummary; addedBack: number | null } | { kind: 'error'; message: string };
 
 export function BackupJsonSection() {
-  const { exportBackupJson, restoreBackupJson, fair, stats } = useCatalog();
+  const { exportBackupJson, restoreBackupJson, fair, stats, sheet } = useCatalog();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const canShare = useMemo(() => canShareFiles(JSON_MIME), []);
@@ -89,7 +90,7 @@ export function BackupJsonSection() {
     try {
       const summary = await restoreBackupJson(pending.text);
       haptic();
-      setOutcome({ kind: 'ok', summary });
+      setOutcome({ kind: 'ok', summary, addedBack: sheet.mode === 'off' ? null : summary.added - pending.purchases });
     } catch (err) {
       setOutcome({ kind: 'error', message: err instanceof Error ? err.message : 'The backup could not be restored.' });
     } finally {
@@ -140,6 +141,11 @@ export function BackupJsonSection() {
           <p className="mt-1 text-base leading-snug text-sepia">
             Your bag now has {plural(stats.haul, 'book')}.
           </p>
+          {outcome.addedBack !== null ? (
+            <p className="mt-1 text-base leading-snug text-sepia">
+              {outcome.addedBack > 0 ? `${plural(outcome.addedBack, 'missing library book')} added back.` : 'No library books were missing.'}
+            </p>
+          ) : null}
           {outcome.summary.warnings.map((w, i) => (
             <p key={i} className="mt-1 text-sm leading-snug text-sepia">
               {w}
@@ -161,10 +167,17 @@ export function BackupJsonSection() {
             <p className="[overflow-wrap:anywhere]">
               <strong>{pending.name}</strong> holds {plural(pending.purchases, 'purchase')} and {plural(pending.listChanges, 'change')} to your lists.
             </p>
-            <p>
-              Restoring <strong>replaces everything now on this phone</strong>: your current bag ({plural(fair.length, 'book')}) and every list change
-              you made since.
-            </p>
+            {sheet.mode === 'off' ? (
+              <p>
+                Restoring <strong>replaces everything now on this phone</strong>: your current bag ({plural(fair.length, 'book')}) and every list change
+                you made since.
+              </p>
+            ) : (
+              <p>
+                Your library is synced with the Google Sheet, so restoring only adds back missing books. It does not change or remove any. Your fair
+                haul and wishlist changes are replaced.
+              </p>
+            )}
             <p className="text-sepia">Tip: download a backup of the current state first if you are not sure.</p>
           </>
         ) : null}

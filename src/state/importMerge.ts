@@ -9,7 +9,7 @@ import type { OverlayDoc } from '../lib/db';
 import type { CatalogRecord, FairPurchase, ImportResult, ImportSummary, Source } from '../types';
 import { isCatalogId } from './backup';
 import type { Env } from './env';
-import { effectiveRecords, withFair, type PersistedState } from './overlay';
+import { effectiveRecords, libraryOverlay, withFair, type PersistedState } from './overlay';
 import { authorsCompatible, cleanText, coerceImportedPurchase, coerceImportedRecord } from './validate';
 
 export type ImportMode = 'merge' | 'replace';
@@ -156,7 +156,7 @@ function importCatalog(
   base: Base,
 ): ImportPlan {
   const rows = Array.isArray(result.records) ? result.records : [];
-  const current = effectiveRecords(env.seed, state.overlay, []);
+  const current = effectiveRecords(env.seed, libraryOverlay(state), []);
   const owned = source === 'wishlist' ? ownedTitleIndex(current) : null;
   const finish = (rec: CatalogRecord) => (owned ? withExactOwnedMatches(rec, owned) : rec);
   const warnings = [...base.warnings];

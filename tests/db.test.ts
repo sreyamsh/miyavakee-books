@@ -13,6 +13,7 @@ import {
   storageFailure,
   type Migration,
 } from '../src/lib/db';
+import type { SyncDoc } from '../src/lib/sync/types';
 import type { CatalogRecord, FairPurchase } from '../src/types';
 
 function purchase(id: string, over: Partial<FairPurchase> = {}): FairPurchase {
@@ -52,6 +53,37 @@ function record(id: string, over: Partial<CatalogRecord> = {}): CatalogRecord {
     ...over,
   };
 }
+
+function syncDoc(over: Partial<SyncDoc> = {}): SyncDoc {
+  const book = {
+    title: 'Made Up',
+    author: '',
+    illustrator: '',
+    publisher: '',
+    language: 'English',
+    ageGroups: [],
+    genre: '',
+    copyCount: 1,
+    note: '',
+    origin: 'user',
+  };
+  return {
+    seq: 3,
+    sheetId: 'sheet-1',
+    base: [{ id: 'owned:test:1', ...book }],
+    inflight: { id: 'b1', create: false, ops: [{ op: 'add', id: 'owned:test:2', book }] },
+    outbox: [{ op: 'del', id: 'owned:test:1', was: book }],
+    held: [],
+    removed: [],
+    unread: [],
+    notices: [],
+    lastSyncAt: null,
+    mark: 4,
+    ...over,
+  };
+}
+
+const syncConfig = { url: 'https://script.google.com/macros/s/made_up/exec', secret: 'made-up-passphrase' };
 
 beforeEach(() => {
   // a brand-new, empty IndexedDB for every test
@@ -153,6 +185,88 @@ describe('openStore (IndexedDB)', () => {
     expect(snapshot.overlay.removed).toEqual(['owned:a']);
     expect(snapshot.overlay.replaced).toEqual({ owned: false, wishlist: false });
     store.close();
+  });
+});
+
+describe('sheet sync keys', () => {
+  it('needs no schema change: an existing database loads without them', async () => {
+    expect(DB_VERSION).toBe(1);
+    const first = await openStore();
+    await first.store.apply({ overlay: { removed: ['r1'] } });
+    first.store.close();
+
+    const second = await openStore();
+    expect('sync' in second.snapshot).toBe(false);
+    expect('syncConfig' in second.snapshot).toBe(false);
+    expect(second.snapshot.overlay.removed).toEqual(['r1']);
+    second.store.close();
+  });
+
+  it('stores them with a library change, keeps them out of the overlay and deletes them with null', async () => {
+    const first = await openStore();
+    await first.store.apply({ overlay: { removed: ['r1'] }, sync: syncDoc(), syncConfig });
+    first.store.close();
+
+    const second = await openStore();
+    expect(second.snapshot.sync).toEqual(syncDoc());
+    expect(second.snapshot.syncConfig).toEqual(syncConfig);
+    expect(second.snapshot.overlay).toEqual({ ...emptyOverlay(), removed: ['r1'] });
+
+    await second.store.apply({ putFair: [purchase('a')] });
+    expect((await second.store.load()).sync).toEqual(syncDoc()); // untouched keys survive
+
+    await second.store.apply({ sync: syncDoc({ seq: 4 }), syncConfig: null });
+    let snap = await second.store.load();
+    expect(snap.sync?.seq).toBe(4);
+    expect('syncConfig' in snap).toBe(false);
+
+    await second.store.apply({ sync: null });
+    snap = await second.store.load();
+    expect('sync' in snap).toBe(false);
+    second.store.close();
+
+    const raw = await openDB(DB_NAME);
+    expect(await raw.getAllKeys('overlay')).toEqual(['removed']);
+    raw.close();
+  });
+
+  it('is atomic with the library change', async () => {
+    const { store } = await openStore();
+    await store.apply({ overlay: { removed: ['before'] }, sync: syncDoc() });
+
+    const poison = { ...syncDoc({ seq: 9 }), boom: () => 1 } as unknown as SyncDoc; // not cloneable
+    await expect(store.apply({ overlay: { removed: ['after'] }, sync: poison, syncConfig })).rejects.toBeInstanceOf(StorageError);
+
+    const snap = await store.load();
+    expect(snap.overlay.removed).toEqual(['before']);
+    expect(snap.sync?.seq).toBe(3);
+    expect('syncConfig' in snap).toBe(false);
+    store.close();
+  });
+
+  it('ignores unusable values on disk', async () => {
+    (await openStore()).store.close();
+    const raw = await openDB(DB_NAME);
+    await raw.put('overlay', 'nope', 'sync');
+    await raw.put('overlay', { url: 5 }, 'syncConfig');
+    raw.close();
+
+    const { store, snapshot } = await openStore();
+    expect(store.persistent).toBe(true);
+    expect('sync' in snapshot).toBe(false);
+    expect('syncConfig' in snapshot).toBe(false);
+    store.close();
+  });
+
+  it('works the same in the memory store', async () => {
+    const store = createMemoryStore({ sync: syncDoc() });
+    expect((await store.load()).sync).toEqual(syncDoc());
+    expect('syncConfig' in (await store.load())).toBe(false);
+    await store.apply({ syncConfig });
+    expect((await store.load()).syncConfig).toEqual(syncConfig);
+    await store.apply({ sync: null, syncConfig: null });
+    const snap = await store.load();
+    expect('sync' in snap || 'syncConfig' in snap).toBe(false);
   });
 });
 

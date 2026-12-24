@@ -1,5 +1,5 @@
-// The Backup tab: today's haul, export, import, full backup, install, storage, and the danger
-// zone. One column on a phone (most-used first); two columns from md up.
+// The Backup tab: today's haul, Google Sheet sync, export, import, full backup, install, storage, and
+// the danger zone. One column on a phone (most-used first); two columns from md up.
 
 import { ShoppingBag } from 'lucide-react';
 import { InstallPrompt } from '../components/InstallPrompt';
@@ -11,7 +11,7 @@ import { ExportSection } from './backup/ExportSection';
 import { ImportSection } from './backup/ImportSection';
 import { KeepAwakeRow } from './backup/KeepAwakeRow';
 import { Section } from './backup/Section';
-import { SheetTestSection } from './backup/SheetTestSection';
+import { SheetSyncSection } from './backup/SheetSyncSection';
 import { StorageStatus } from './backup/StorageStatus';
 
 export default function BackupView() {
@@ -27,8 +27,7 @@ export default function BackupView() {
           ]}
         />
       </Section>
-      {/* temporary: proof step for Google Sheet sync, near the top so it is easy to find */}
-      <SheetTestSection className="md:col-span-2" />
+      <SheetSyncSection className="md:col-span-2" />
       <KeepAwakeRow />
       <InstallPrompt />
       <ExportSection />

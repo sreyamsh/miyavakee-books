@@ -1,6 +1,7 @@
 // Import a refreshed spreadsheet (.csv or .xlsx): read it, show what was found sheet by sheet,
 // let the user tick the sheets and choose Merge or Replace, then apply and say what happened in
-// plain words. Replace always passes through a confirm sheet that names what is overwritten.
+// plain words. Replace always passes through a confirm sheet that names what is overwritten, and is
+// off for the library while it is synced with the Google Sheet.
 
 import { AlertTriangle, CircleCheck, FileUp, Info } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
@@ -65,7 +66,7 @@ function ChoiceRow({
 }
 
 export function ImportSection() {
-  const { applyImport, stats } = useCatalog();
+  const { applyImport, stats, sheet } = useCatalog();
   const fileRef = useRef<HTMLInputElement>(null);
   const readToken = useRef(0);
   const [phase, setPhase] = useState<Phase>({ name: 'idle' });
@@ -102,7 +103,9 @@ export function ImportSection() {
   const chosen = phase.name === 'preview' ? phase.results.filter((_, i) => picked[i]) : [];
   const replaceable = replaceKinds(chosen);
   const hasCatalogSheet = replaceable.length > 0;
-  const effectiveMode: ImportMode = hasCatalogSheet ? mode : 'merge';
+  // a synced library belongs to the sheet too, so a file can only add to it
+  const replaceOff = sheet.mode !== 'off' && chosen.some((r) => r.kind === 'library');
+  const effectiveMode: ImportMode = hasCatalogSheet && !replaceOff ? mode : 'merge';
 
   const apply = async () => {
     setBusy(true);
@@ -188,19 +191,23 @@ export function ImportSection() {
               <ChoiceRow
                 type="radio"
                 name="import-mode"
-                checked={mode === 'merge'}
+                checked={effectiveMode === 'merge'}
                 onChange={() => setMode('merge')}
                 title="Merge"
                 detail="Add new books and fill in blanks. Nothing you have is removed."
               />
-              <ChoiceRow
-                type="radio"
-                name="import-mode"
-                checked={mode === 'replace'}
-                onChange={() => setMode('replace')}
-                title="Replace"
-                detail={`Swap the current ${replaceable.map((k) => KIND_NOUN[k]).join(' and ')} for this file. You will be asked to confirm.`}
-              />
+              {replaceOff ? (
+                <p className="text-sm leading-snug text-sepia">Replace is off while your library is synced with the Google Sheet.</p>
+              ) : (
+                <ChoiceRow
+                  type="radio"
+                  name="import-mode"
+                  checked={mode === 'replace'}
+                  onChange={() => setMode('replace')}
+                  title="Replace"
+                  detail={`Swap the current ${replaceable.map((k) => KIND_NOUN[k]).join(' and ')} for this file. You will be asked to confirm.`}
+                />
+              )}
             </fieldset>
           ) : null}
           {chosen.some((r) => r.kind === 'fair') ? (

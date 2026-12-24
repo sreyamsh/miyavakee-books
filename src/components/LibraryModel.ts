@@ -17,13 +17,14 @@ export const FACET = { language: 'language', publisher: 'publisher', age: 'age',
 export const NO_VALUE = '~none';
 export const FAIR = 'fair';
 
-export const ORIGIN_ORDER = ['Telugu', 'English', 'new', 'Sheet3', 'user', FAIR];
+export const ORIGIN_ORDER = ['Telugu', 'English', 'new', 'Sheet3', 'user', 'sheet', FAIR];
 export const ORIGIN_LABELS: Record<string, string> = {
   Telugu: 'Telugu sheet',
   English: 'English sheet',
   new: 'New sheet',
   Sheet3: 'Register sheet',
   user: 'Added in the app',
+  sheet: 'Added in the sheet',
   [FAIR]: 'Bought at this fair',
 };
 
@@ -156,18 +157,4 @@ export function libraryPatch(book: CatalogRecord, draft: LibraryDraft): Partial<
   const ages = draft.ageGroups ?? [];
   if (ages.length !== book.ageGroups.length || ages.some((a) => !book.ageGroups.includes(a))) patch.ageGroups = ages;
   return patch;
-}
-
-/** A draft that re-creates a removed book (for the Undo toast). */
-export function draftOf(book: CatalogRecord): LibraryDraft {
-  return {
-    title: book.title,
-    author: book.author,
-    illustrator: book.illustrator,
-    publisher: book.publisher,
-    language: String(book.language ?? ''),
-    ageGroups: [...book.ageGroups],
-    copyCount: Math.max(1, book.copyCount || 1),
-    note: book.note,
-  };
 }

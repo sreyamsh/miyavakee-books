@@ -8,6 +8,9 @@ import {
   type StoreChange,
   type StoreSnapshot,
 } from '../lib/db';
+import { toRecord } from '../lib/sync/books';
+import { viewBooks } from '../lib/sync/engine';
+import type { SheetBook, SyncConfig, SyncDoc } from '../lib/sync/types';
 import type { CatalogRecord, CatalogSeed, FairPurchase, Source } from '../types';
 
 /** Everything that is persisted, plus the fair_addition records derived from unlisted purchases. */
@@ -17,10 +20,14 @@ export interface PersistedState {
   overlay: OverlayDoc;
   /** one 'fair:<purchase id>' record per unlisted purchase; identity-stable while unchanged */
   additions: CatalogRecord[];
+  /** Google Sheet sync document; while it exists the owned library comes from it, not the overlay */
+  sync: SyncDoc | null;
+  /** script address and passphrase; null when never connected or disconnected */
+  config: SyncConfig | null;
 }
 
 export function emptyState(): PersistedState {
-  return { fair: [], overlay: emptyOverlay(), additions: [] };
+  return { fair: [], overlay: emptyOverlay(), additions: [], sync: null, config: null };
 }
 
 export const EMPTY_RECORDS: CatalogRecord[] = [];
@@ -80,7 +87,9 @@ export function withFair(state: PersistedState, fair: FairPurchase[]): Persisted
 }
 
 export function stateFromSnapshot(snap: StoreSnapshot): PersistedState {
-  return withFair({ fair: [], overlay: snap.overlay, additions: [] }, snap.fair);
+  const sync = snap.sync ?? null;
+  const config = snap.syncConfig ?? null;
+  return withFair({ fair: [], overlay: snap.overlay, additions: [], sync, config }, snap.fair);
 }
 
 // ---------- effective catalog ----------
@@ -129,17 +138,33 @@ export function effectiveRecords(
   return out;
 }
 
+/** The overlay with the owned library taken from `books`: everything owned in it or the seed is hidden. */
+export function foldOwned(overlay: OverlayDoc, books: readonly SheetBook[]): OverlayDoc {
+  return {
+    added: [...overlay.added.filter((r) => r.source !== 'owned'), ...books.map(toRecord)],
+    overrides: Object.fromEntries(Object.entries(overlay.overrides).filter(([id]) => !id.startsWith('owned:'))),
+    removed: overlay.removed.filter((id) => !id.startsWith('owned:')),
+    replaced: { ...overlay.replaced, owned: true },
+  };
+}
+
+/** The overlay that describes the library as it is now, synced or not. */
+export function libraryOverlay(s: Pick<PersistedState, 'overlay' | 'sync'>): OverlayDoc {
+  return s.sync ? foldOwned(s.overlay, viewBooks(s.sync)) : s.overlay;
+}
+
 export interface Lookup {
   seedById: Map<string, CatalogRecord>;
 }
 
 /** Finds one effective record without rebuilding the whole list. */
 export function resolveRecord(lookup: Lookup, state: PersistedState, id: string): CatalogRecord | undefined {
-  const added = state.overlay.added.find((r) => r.id === id);
+  const overlay = libraryOverlay(state);
+  const added = overlay.added.find((r) => r.id === id);
   if (added) return added;
   const seeded = lookup.seedById.get(id);
   if (seeded) {
-    return visibleSeedRecord(state.overlay, new Set(state.overlay.removed), seeded) ?? undefined;
+    return visibleSeedRecord(overlay, new Set(overlay.removed), seeded) ?? undefined;
   }
   return state.additions.find((r) => r.id === id);
 }
@@ -168,11 +193,14 @@ export function diffState(prev: PersistedState, next: PersistedState): StoreChan
     }
     if (Object.keys(patch).length) change.overlay = patch as Partial<OverlayDoc>;
   }
+  if (prev.sync !== next.sync) change.sync = next.sync;
+  if (prev.config !== next.config) change.syncConfig = next.config;
   return change;
 }
 
 export function isEmptyChange(change: StoreChange): boolean {
-  return !change.clearFair && !change.putFair?.length && !change.deleteFair?.length && !change.overlay;
+  const sync = change.sync !== undefined || change.syncConfig !== undefined;
+  return !sync && !change.clearFair && !change.putFair?.length && !change.deleteFair?.length && !change.overlay;
 }
 
 // ---------- stats ----------

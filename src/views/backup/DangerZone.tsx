@@ -1,26 +1,46 @@
-// Two ways to erase data. Both ask first, say exactly what is lost and suggest a backup.
+// Two ways to erase data. Both ask first, say exactly what is lost and suggest a backup. A reset also
+// drops the Google Sheet connection, so it waits while changes have not reached the sheet.
 
-import { RotateCcw, Trash2, TriangleAlert } from 'lucide-react';
+import { Download, RotateCcw, Trash2, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
+import { haptic } from '../../components/viewport';
 import { plural } from '../../lib/format';
 import { useCatalog } from '../../state';
 import { ConfirmSheet } from './ConfirmSheet';
+import { datedFilename, JSON_MIME, makeTextFile, saveFile } from './download';
 import { Section } from './Section';
 
 type Asking = 'fair' | 'reset' | null;
 
 export function DangerZone() {
-  const { clearFair, resetToSeed, fair, stats } = useCatalog();
+  const { clearFair, resetToSeed, exportBackupJson, fair, stats, sheet } = useCatalog();
   const toast = useToast();
   const [asking, setAsking] = useState<Asking>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // said inside the sheet: a toast would sit on top of its buttons
+  const [savedAs, setSavedAs] = useState<string | null>(null);
+  const synced = sheet.mode !== 'off';
+  const unsent = sheet.mode === 'connected' && sheet.atRisk > 0;
 
   const close = () => {
     setAsking(null);
     setError(null);
+    setSavedAs(null);
+  };
+
+  const downloadBackup = () => {
+    setError(null);
+    try {
+      const file = makeTextFile(exportBackupJson(), datedFilename('book-fair-backup', 'json'), JSON_MIME);
+      saveFile(file);
+      haptic();
+      setSavedAs(file.name);
+    } catch {
+      setError('Could not make the backup. Try again.');
+    }
   };
 
   const confirm = async () => {
@@ -32,7 +52,7 @@ export function DangerZone() {
       if (what === 'fair') await clearFair();
       else await resetToSeed();
       toast.show({ message: what === 'fair' ? 'Fair haul cleared. Your bag is empty.' : 'Everything is back to the lists that came with the app.' });
-      setAsking(null);
+      close();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That did not work. Nothing was changed.');
     } finally {
@@ -52,9 +72,15 @@ export function DangerZone() {
         Clear fair haul
       </Button>
       {fair.length === 0 ? <p className="-mt-1 text-sm leading-snug text-sepia">Your bag is already empty.</p> : null}
-      <Button variant="danger" size="lg" icon={<RotateCcw size={20} />} onClick={() => setAsking('reset')}>
+      <Button variant="danger" size="lg" icon={<RotateCcw size={20} />} onClick={() => setAsking('reset')} disabled={unsent}>
         Reset everything to the bundled lists
       </Button>
+      {unsent ? (
+        <p className="-mt-1 text-sm leading-snug text-sepia">
+          {plural(sheet.atRisk, 'change')} {sheet.atRisk === 1 ? 'is' : 'are'} not in the sheet yet.{' '}
+          {sheet.held.length > 0 ? 'Answer the missing-books warning above first' : 'Sync first'}, or disconnect.
+        </p>
+      ) : null}
 
       <ConfirmSheet
         open={asking === 'fair'}
@@ -87,7 +113,28 @@ export function DangerZone() {
           <li>books you added, edited, removed or imported</li>
         </ul>
         <p>The library and wishlist that came with the app are put back as they were.</p>
+        {synced ? (
+          <>
+            <p>Also disconnects the Google Sheet. The sheet is not changed.</p>
+            {sheet.atRisk > 0 ? (
+              <p className="font-semibold text-crimson">
+                {plural(sheet.atRisk, 'book')} {sheet.atRisk === 1 ? 'has' : 'have'} changes that are only on this phone and will be lost.
+              </p>
+            ) : null}
+            {sheet.error ? <p className="font-semibold text-crimson">The last sync failed, so the sheet may not have all your books.</p> : null}
+          </>
+        ) : null}
         <p className="text-sepia">Tip: download a full backup first. This cannot be undone.</p>
+        {synced ? (
+          <Button variant="secondary" icon={<Download size={20} />} onClick={downloadBackup}>
+            Download a backup first
+          </Button>
+        ) : null}
+        {savedAs ? (
+          <p role="status" className="font-semibold text-forest [overflow-wrap:anywhere]">
+            Saved {savedAs}. Keep it somewhere safe.
+          </p>
+        ) : null}
         {error ? <p role="alert" className="font-semibold text-crimson">{error}</p> : null}
       </ConfirmSheet>
     </Section>

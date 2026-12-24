@@ -2,7 +2,8 @@
 //
 // IndexedDB database 'book-fair-companion':
 //   fair    - FairPurchase keyed by id
-//   overlay - single-key documents: 'added' | 'overrides' | 'removed' | 'replaced'
+//   overlay - single-key documents: 'added' | 'overrides' | 'removed' | 'replaced', and for the
+//             Google Sheet sync 'sync' | 'syncConfig' (no schema change: absent until connected)
 //   meta    - 'schemaVersion', 'createdAt'
 //
 // If IndexedDB is missing, blocked, times out or fails to load, openStore() resolves with an
@@ -10,6 +11,8 @@
 
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction, type StoreNames } from 'idb';
 import type { CatalogRecord, FairPurchase } from '../types';
+import { sanitizeConfig, sanitizeSyncDoc } from './sync/sanitize';
+import type { SyncConfig, SyncDoc } from './sync/types';
 
 export const DB_NAME = 'book-fair-companion';
 
@@ -35,6 +38,9 @@ export function emptyOverlay(): OverlayDoc {
 export interface StoreSnapshot {
   fair: FairPurchase[];
   overlay: OverlayDoc;
+  /** Google Sheet sync, never part of the overlay, so never in backups or CSV */
+  sync?: SyncDoc;
+  syncConfig?: SyncConfig;
   schemaVersion: number;
   createdAt: number | null;
 }
@@ -46,6 +52,9 @@ export interface StoreChange {
   putFair?: FairPurchase[];
   /** overlay keys to overwrite with the given whole values */
   overlay?: Partial<OverlayDoc>;
+  /** whole values; null deletes the key */
+  sync?: SyncDoc | null;
+  syncConfig?: SyncConfig | null;
 }
 
 export interface BookStore {
@@ -158,17 +167,28 @@ export function sanitizeFair(raw: unknown[]): FairPurchase[] {
 export function createMemoryStore(initial?: Partial<StoreSnapshot>): BookStore {
   const fair = new Map<string, FairPurchase>((initial?.fair ?? []).map((p) => [p.id, p]));
   let overlay: OverlayDoc = { ...emptyOverlay(), ...initial?.overlay };
+  let sync = initial?.sync;
+  let syncConfig = initial?.syncConfig;
   const createdAt = initial?.createdAt ?? Date.now();
   return {
     persistent: false,
     async load() {
-      return { fair: [...fair.values()], overlay: { ...overlay }, schemaVersion: DB_VERSION, createdAt };
+      return {
+        fair: [...fair.values()],
+        overlay: { ...overlay },
+        ...(sync && { sync }),
+        ...(syncConfig && { syncConfig }),
+        schemaVersion: DB_VERSION,
+        createdAt,
+      };
     },
     async apply(change) {
       if (change.clearFair) fair.clear();
       for (const id of change.deleteFair ?? []) fair.delete(id);
       for (const p of change.putFair ?? []) fair.set(p.id, p);
       if (change.overlay) overlay = { ...overlay, ...change.overlay };
+      if (change.sync !== undefined) sync = change.sync ?? undefined;
+      if (change.syncConfig !== undefined) syncConfig = change.syncConfig ?? undefined;
     },
     close() {},
   };
@@ -210,19 +230,25 @@ async function openIdbStore(name: string, migrations: Migration[]): Promise<Book
       const tx = db.transaction(['fair', 'overlay', 'meta'], 'readonly');
       const overlayStore = tx.objectStore('overlay');
       const metaStore = tx.objectStore('meta');
-      const [fair, added, overrides, removed, replaced, schemaVersion, createdAt] = await Promise.all([
+      const [fair, added, overrides, removed, replaced, rawSync, rawConfig, schemaVersion, createdAt] = await Promise.all([
         tx.objectStore('fair').getAll(),
         overlayStore.get('added'),
         overlayStore.get('overrides'),
         overlayStore.get('removed'),
         overlayStore.get('replaced'),
+        overlayStore.get('sync'),
+        overlayStore.get('syncConfig'),
         metaStore.get('schemaVersion'),
         metaStore.get('createdAt'),
         tx.done,
       ]);
+      const sync = sanitizeSyncDoc(rawSync);
+      const syncConfig = sanitizeConfig(rawConfig);
       return {
         fair: sanitizeFair(fair),
         overlay: sanitizeOverlay({ added, overrides, removed, replaced }),
+        ...(sync && { sync }),
+        ...(syncConfig && { syncConfig }),
         schemaVersion: typeof schemaVersion === 'number' ? schemaVersion : DB_VERSION,
         createdAt: typeof createdAt === 'number' ? createdAt : null,
       };
@@ -247,6 +273,10 @@ async function openIdbStore(name: string, migrations: Migration[]): Promise<Book
         for (const key of OVERLAY_KEYS) {
           const value = change.overlay?.[key];
           if (value !== undefined) track(overlayStore.put(value, key));
+        }
+        for (const key of ['sync', 'syncConfig'] as const) {
+          const value = change[key];
+          if (value !== undefined) track(value === null ? overlayStore.delete(key) : overlayStore.put(value, key));
         }
         await Promise.all(ops);
       } catch (e) {

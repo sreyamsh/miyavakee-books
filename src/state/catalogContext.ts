@@ -11,6 +11,7 @@ import type {
 import type { ImportMode } from './importMerge';
 import type { CatalogStats } from './overlay';
 import type { PurchasePatch } from './reducers';
+import type { SheetSyncApi } from './useSheetSync';
 
 export type { CatalogStats, ImportMode, PurchasePatch };
 
@@ -40,13 +41,19 @@ export interface CatalogApi {
   undoPurchase: (id: string) => Promise<void>;
   updatePurchase: (id: string, patch: PurchasePatch) => Promise<void>;
   addLibraryBook: (draft: LibraryDraft) => Promise<CatalogRecord>;
-  updateLibraryBook: (id: string, patch: Partial<LibraryDraft>) => Promise<void>;
-  removeLibraryBook: (id: string) => Promise<void>;
+  /** `seen`: the book as it was when the edit sheet opened, so a sync since then is not overwritten */
+  updateLibraryBook: (id: string, patch: Partial<LibraryDraft>, seen?: CatalogRecord) => Promise<void>;
+  /** `seen`: the book as it was when the delete was confirmed */
+  removeLibraryBook: (id: string, seen?: CatalogRecord) => Promise<void>;
+  /** Undo of a delete: the same book, under the same id */
+  restoreLibraryBook: (book: CatalogRecord) => Promise<CatalogRecord>;
   applyImport: (result: ImportResult, mode: ImportMode) => Promise<ImportSummary>;
   clearFair: () => Promise<void>;
   exportBackupJson: () => string;
   restoreBackupJson: (text: string) => Promise<ImportSummary>;
   resetToSeed: () => Promise<void>;
+  /** Google Sheet sync */
+  sheet: SheetSyncApi;
 }
 
 export const CatalogContext = createContext<CatalogApi | null>(null);
